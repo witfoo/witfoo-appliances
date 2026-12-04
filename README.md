@@ -125,9 +125,9 @@ See [EXPAND_DISK.md](EXPAND_DISK.md) for step-by-step instructions on expanding 
 
 ## Scaling the Data Cluster
 
-For production deployments, horizontal scaling by adding Data Nodes to the cluster is strongly recommended. Multiple nodes provide fault tolerance, distribute read/write load, and increase total retention capacity. With a replication factor of 3, the cluster can tolerate node failures without data loss or downtime. The default single-node configuration is suitable for evaluation, non-critical, or smaller workloads.
+> **Not available yet.** In Analytics 1.2.1 / WFA 2.5.10 and earlier, every Data Node runs as a stand-alone database with one copy of its data: Data Nodes do not form a cluster, even if seed addresses are entered. Multi-Data-Node support is planned; this section will be rewritten when it ships.
 
-See [DATA_CLUSTER.md](DATA_CLUSTER.md) for replication strategy commands, recommended cluster sizes, and step-by-step instructions for adding nodes.
+[DATA_CLUSTER.md](DATA_CLUSTER.md) describes the planned design and is marked not available yet. **Do not follow its steps.**
 
 ## Disk Partition Layout
 

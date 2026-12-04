@@ -1,5 +1,7 @@
 # Scaling the WitFoo Data Cluster
 
+> **Not available yet.** In Analytics 1.2.1 / WFA 2.5.10 and earlier, every Data Node runs as a stand-alone database with one copy of its data: Data Nodes do not form a cluster, even if seed addresses are entered. Multi-Data-Node support is planned; this page will be rewritten when it ships. **Do not follow these steps.**
+
 WitFoo Analytics uses [Apache Cassandra](https://cassandra.apache.org/) as its primary data store, with a schema optimized for Cassandra 5.0+ and Storage Attached Indexing (SAI). The default deployment uses a single-node configuration with `SimpleStrategy` and a replication factor of 1. As your environment grows, deploying multiple Data Nodes provides significant benefits for performance, resilience, and data retention capacity.
 
 ## Why Deploy Multiple Data Nodes?
