@@ -4,7 +4,7 @@ WitFoo software is deployed to a **WitFoo Appliance**. Follow these three steps 
 
 1. **Deploy the Appliance** — Select a deployment target below (hypervisor, cloud marketplace, or bare metal) and launch the instance.
 2. **Expand Disk as Needed** — If your workload requires additional storage, [expand the disk](EXPAND_DISK.md) before or after setup. This is critical for AIO and Data Node roles — the `/data` partition must stay at least 50% free for database health.
-3. **SSH in and run setup** — Connect to the appliance via SSH and run `sudo ./setup.sh` to configure the appliance role. For details on the configuration wizard, see [WFA Configure Documentation](https://docs.witfoo.com/getting-started/wfa-configure/). If setup.sh is not present, run the appropriate commands for your OS:
+3. **SSH in and run setup** — On a hypervisor image, do the first login on the VM console and set a new password first (see [Default Credentials](#on-prem--hypervisor)). Then connect to the appliance via SSH and run `sudo ./setup.sh` to configure the appliance role. For details on the configuration wizard, see [WFA Configure Documentation](https://docs.witfoo.com/getting-started/wfa-configure/). If setup.sh is not present, run the appropriate commands for your OS:
    - **Ubuntu**: `sudo apt update && sudo apt upgrade -y && sudo wfa configure`
    - **RHEL**: `sudo dnf update -y && sudo wfa configure`
 4. **Connect to the Interface** — Open a browser, navigate to the appliance IP, and complete the setup wizard. See [First Login Documentation](https://docs.witfoo.com/getting-started/first-login/).
@@ -19,46 +19,79 @@ Have questions? [Submit a Ticket](https://witfoo.zendesk.com/hc/en-us/requests/n
 
 ## On-Prem Hypervisor Install Files
 
+The Ubuntu 24 images are version **1.2.1-2** (WitFoo Agent 2.5.10), released December 2026. The [1.2.1-2 release](https://github.com/witfoo/witfoo-appliances/releases/tag/v1.2.1-2) has the same files, their release notes, the checksum file and its signature.
+
 | Platform | Ubuntu24 | RHEL10 |
 | --- | --- | --- |
-| <img src="logos/vmware.png" alt="VMware" width="200"> | [⬇️](https://downloads.witfoo.com/witfoo-appliance-vmware-ubuntu24.zip) | [⬇️](https://downloads.witfoo.com/witfoo-appliance-vmware-rhel10.zip) |
-| <img src="logos/hyper-v.png" alt="Hyper-V" width="200"> | [⬇️](https://downloads.witfoo.com/witfoo-appliance-hyperv-ubuntu24.zip) | [⬇️](https://downloads.witfoo.com/witfoo-appliance-hyperv-rhel10.zip) |
-| <img src="logos/qemu.png" alt="QEMU" width="200"> | [⬇️](https://downloads.witfoo.com/witfoo-appliance-qemu-ubuntu24.zip) | --- |
+| <img src="logos/vmware.png" alt="VMware" width="200"> | [⬇️](https://downloads.witfoo.com/witfoo-appliance-vmware-ubuntu24.zip) OVA | [⬇️](https://downloads.witfoo.com/witfoo-appliance-vmware-rhel10.zip) previous image (Mar 2026), not updated |
+| <img src="logos/hyper-v.png" alt="Hyper-V" width="200"> | [⬇️](https://downloads.witfoo.com/witfoo-appliance-hyperv-ubuntu24.zip) VHDX + import script | [⬇️](https://downloads.witfoo.com/witfoo-appliance-hyperv-rhel10.zip) previous image (Mar 2026), not updated |
+| <img src="logos/qemu.png" alt="QEMU" width="200"> | [⬇️](https://downloads.witfoo.com/witfoo-appliance-qemu-ubuntu24.zip) QCOW2 | --- |
 
-> The <img src="logos/us.svg" alt="US" width="20"> US and <img src="logos/au.svg" alt="AU" width="20"> Australia download links are identical images hosted on separate mirrors. Choose the region closest to you for the fastest download.
+> The RHEL 10 images are the previous build from March 2026. They were not updated in 1.2.1-2. Change their password straight after the first login.
+
+### Check your download
+
+Each Ubuntu24 download above is a copy of one file of release 1.2.1-2. The same files are also kept under their release names at `https://downloads.witfoo.com/images/stable/1.2.1-2/`.
+
+| Download | Release file | SHA-256 |
+| --- | --- | --- |
+| `witfoo-appliance-vmware-ubuntu24.zip` | `witfoo-ubuntu-24-1.2.1-2-ova.ova.zip` | `aaa13ea2b403b857d56eb29ab18eaeb185da2bc4c3480d99ae0d5d567e0fad80` |
+| `witfoo-appliance-hyperv-ubuntu24.zip` | `witfoo-ubuntu-24-1.2.1-2-hyperv.vhdx.zip` | `e9f20f35c8edddbd086c6c8d8071ed24b7c60d189f7e97c13395101ed9849e7c` |
+| `witfoo-appliance-qemu-ubuntu24.zip` | `witfoo-ubuntu-24-1.2.1-2-qemu.qcow2.zip` | `d20279e3ae8e85731e986f53457a1d1148d2a02d5f3ea73cc5cde98c5cdf63bd` |
+
+Compare a download's SHA-256 with its row: `sha256sum <file>` on Linux, `Get-FileHash -Algorithm SHA256 <file>` in PowerShell (it prints capital letters; the value is the same).
+
+The checksums are signed. `witfoo-1.2.1-2-SHA256SUMS.asc` is a signature over `witfoo-1.2.1-2-SHA256SUMS`, made offline with WitFoo's release signing subkey `94C39A246F971DD8A7E34AF3A5A7705521F7C57A`, a subkey of the key that signs the WitFoo apt repository (primary key fingerprint `4ED2A8EA03F33BCB8063A53E0B7FE04BC9C97018`). To check the signature and then the files, on Linux, in the folder you downloaded the release files to:
+
+```
+curl -fsSLO https://downloads.witfoo.com/images/stable/1.2.1-2/witfoo-1.2.1-2-SHA256SUMS
+curl -fsSLO https://downloads.witfoo.com/images/stable/1.2.1-2/witfoo-1.2.1-2-SHA256SUMS.asc
+curl -fsSL https://witfoo-dev.github.io/apt/gpg -o witfoo.asc
+gpg --dearmor < witfoo.asc > witfoo.gpg
+gpgv --weak-digest SHA1 --status-fd 1 --keyring ./witfoo.gpg witfoo-1.2.1-2-SHA256SUMS.asc witfoo-1.2.1-2-SHA256SUMS > gpgv.status &&
+[ "$(grep -c '^\[GNUPG:\] NEWSIG' gpgv.status)" = 1 ] &&
+grep -q '^\[GNUPG:\] GOODSIG ' gpgv.status &&
+[ "$(awk '$2 == "VALIDSIG" { print $NF }' gpgv.status)" = 4ED2A8EA03F33BCB8063A53E0B7FE04BC9C97018 ] &&
+[ "$(awk '$2 == "VALIDSIG" { print $3 }' gpgv.status)" = 94C39A246F971DD8A7E34AF3A5A7705521F7C57A ] &&
+sha256sum -c --ignore-missing witfoo-1.2.1-2-SHA256SUMS
+```
+
+The second command is one chain: `sha256sum` runs only after every signature check has passed, so use a file only if it printed `OK` for it. `sha256sum -c` checks files by their release names. For a file saved under its download name, compare its SHA-256 with its line in `witfoo-1.2.1-2-SHA256SUMS` once the chain has checked the signature.
 
 ## Hypervisor Instructions
 
 ### VMware (OVA)
 
-The VMware download is a full OVA export compatible with **ESXi 6.5 and above** (virtual hardware version 13+).
+The VMware download is an OVA for **ESXi 6.5 and above** (virtual hardware version 13, EFI firmware, PVSCSI, VMXNET3; 4 vCPU and 8 GB RAM, the smallest role).
 
-1. Download the `.zip` file for your region and extract the `.ova` file
+1. Download the `.zip` file, [check it](#check-your-download), and extract the `.ova` file
 2. In vSphere Client, select **File → Deploy OVF Template**
 3. Browse to the extracted `.ova` file and follow the wizard
 4. Assign a network, datastore, and resource pool as needed
-5. Power on the VM and proceed to [Configuration](#configuration)
+5. Before the first power-on, clear **Connect At Power On** on the network adapter (or use an isolated network)
+6. Power on the VM, do the first login on the VM console and set a new password ([Default Credentials](#on-prem--hypervisor)), then connect the network adapter
 
 For more information, see [Deploying OVF/OVA Templates](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/vsphere-virtual-machine-administration-guide-8-0.html)
 
 ### Hyper-V (Gen 2)
 
-The Hyper-V download is a full **Version 10 Generation 2** virtual machine export.
+The Hyper-V download is a VHDX disk with an import script, `Import-WitFooAppliance.ps1`, which creates a **Generation 2** VM with Secure Boot (template "Microsoft UEFI Certificate Authority"). It is not a Hyper-V export, so do not use **Import Virtual Machine**. It needs Windows Server 2016 or later, or Windows 10/11 Pro with Hyper-V.
 
-1. Download the `.zip` file for your region and extract to a local folder
-2. Open **Hyper-V Manager** and select **Import Virtual Machine**
-3. Browse to the extracted folder containing the VM files
-4. Select **Copy the virtual machine** (creates a new unique ID)
-5. Assign a virtual switch for networking
-6. Power on the VM and proceed to [Configuration](#configuration)
+1. Download the `.zip` file and check it **before you extract it**: `Get-FileHash -Algorithm SHA256 .\witfoo-appliance-hyperv-ubuntu24.zip` must print the SHA-256 in [Check your download](#check-your-download) (in capitals). The import script is not code-signed and runs with `-ExecutionPolicy Bypass`, so this check is what vouches for it.
+2. Extract the zip to a local folder: `Expand-Archive -LiteralPath .\witfoo-appliance-hyperv-ubuntu24.zip -DestinationPath C:\WitFooImport`
+3. In an elevated (Administrator) PowerShell, in that folder, run the import with the name of an existing virtual switch:
+   `powershell.exe -ExecutionPolicy Bypass -File .\Import-WitFooAppliance.ps1 -SwitchName "<your virtual switch>"`
+   The defaults are 4 vCPU and 8 GB RAM (the smallest role) and the VM name `WitFoo-Appliance`; `-VMName`, `-ProcessorCount` and `-MemoryStartupBytes` change them (see [WitFoo Appliance Roles](#witfoo-appliance-roles)).
+4. Before the first start, disconnect the network: `Disconnect-VMNetworkAdapter -VMName "WitFoo-Appliance"`
+5. Start the VM, do the first login on the VM console and set a new password ([Default Credentials](#on-prem--hypervisor)), then reconnect it: `Connect-VMNetworkAdapter -VMName "WitFoo-Appliance" -SwitchName "<your virtual switch>"`. The script's closing message says to SSH in: do the first login on the console instead.
 
-Generation 2 VMs use UEFI firmware and support Secure Boot. For more information, see [Export and Import Virtual Machines](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/deploy/export-and-import-virtual-machines) and [Generation 2 VMs](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/plan/should-i-create-a-generation-1-or-2-virtual-machine-in-hyper-v)
+Generation 2 VMs use UEFI firmware. For more information, see [Generation 2 VMs](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/plan/should-i-create-a-generation-1-or-2-virtual-machine-in-hyper-v)
 
 ### QEMU/KVM
 
-1. Download the `.zip` file for your region and extract the disk image
-2. Import the image using `virt-manager` or `virsh`
-3. Power on the VM and proceed to [Configuration](#configuration)
+1. Download the `.zip` file, [check it](#check-your-download), and extract the `.qcow2` disk image
+2. Import the image using `virt-manager` or `virsh` (4 vCPU and 8 GB RAM is the smallest role), with its network not yet connected or on an isolated network
+3. Power on the VM, do the first login on the VM console and set a new password ([Default Credentials](#on-prem--hypervisor)), then connect it to your network
 
 ## Cloud Marketplace Installs
 
@@ -108,7 +141,7 @@ Generation 2 VMs use UEFI firmware and support Secure Boot. For more information
 - **Username**: `witfooadmin`
 - **Password**: `F00theN0ise!`
 
-Change these immediately after first login.
+The 1.2.1-2 Ubuntu images make you change this password at the first login: enter the password above, then a new one twice. **Do the first login on the hypervisor console, or with the VM on an isolated network. Set the new password, then connect it to your network.** Until the password is changed, anyone who can reach the VM can log in over SSH with the published password. Password login over SSH stays enabled, and `witfooadmin` can use `sudo` without a password.
 
 ### Cloud Marketplace
 
