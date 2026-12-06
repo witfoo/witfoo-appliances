@@ -10,7 +10,9 @@
 # makes this a test of the package, repository and file steps, not of services starting: it
 # proves the script installs WFA and Docker from the live repositories, survives a second run
 # pinned to the installed WFA (the image build's mode), keeps existing Docker data, enforces
-# WFA_FLOOR, and refuses to run without root. AlmaLinux 10 stands in for RHEL 10,
+# WFA_FLOOR, and refuses to run without root. Scripts that take options (rhel-install.sh) are
+# also checked for --help, a bad option, --check-only changing nothing, --role, and keeping the
+# customer's own settings in an existing /etc/docker/daemon.json. AlmaLinux 10 stands in for RHEL 10,
 # whose repositories need a subscription.
 #
 # Exits non-zero, naming the failed check, if anything is wrong.
@@ -46,8 +48,27 @@ fi
 printf '#!/bin/sh\nexit 0\n' > /usr/bin/systemctl
 chmod +x /usr/bin/systemctl
 
-run() { bash "/src/$SCRIPT" > "/tmp/$1.log" 2>&1; echo $?; }
+run() { local name="$1"; shift; bash "/src/$SCRIPT" "$@" > "/tmp/$name.log" 2>&1; echo $?; }
+has_options() { grep -q -- "--check-only" "/src/$SCRIPT"; }
 show_tail() { echo "--- last lines of $1:"; tail -25 "/tmp/$1.log"; }
+
+if has_options; then
+  rc=$(run help --help)
+  [ "$rc" = 0 ] || fail "--help exited $rc"
+  grep -q -- '--check-only' /tmp/help.log || fail "--help did not describe --check-only"
+  rc=$(run badopt --no-such-option)
+  [ "$rc" = 1 ] || fail "an unknown option exited $rc, expected 1"
+  rc=$(run badrole --role nosuchrole)
+  [ "$rc" = 1 ] || fail "an unknown role exited $rc, expected 1"
+  rc=$(run checkonly --check-only --role aio-conductor)
+  [ "$rc" = 0 ] || { show_tail checkonly; fail "--check-only exited $rc"; }
+  grep -q 'Nothing was changed (--check-only)' /tmp/checkonly.log || { show_tail checkonly; fail "--check-only did not report that nothing changed"; }
+  if [ "$family" = rpm ]; then
+    ! rpm -q docker-ce >/dev/null 2>&1 || fail "--check-only installed docker-ce"
+    ! rpm -q wfa >/dev/null 2>&1 || fail "--check-only installed wfa"
+  fi
+  [ ! -e /etc/docker/daemon.json ] || fail "--check-only wrote /etc/docker/daemon.json"
+fi
 
 rc=$(run first)
 [ "$rc" = 0 ] || { show_tail first; fail "first run exited $rc"; }
@@ -63,11 +84,26 @@ fi
 # existing Docker data, end on exactly that version, and leave no package hold behind.
 install -d /docker
 echo keep > /docker/existing-data
+if has_options; then
+  # A customer's own Docker setting must survive a re-run, and a lost data-root is restored.
+  jq 'del(."data-root") + {"registry-mirrors": ["https://mirror.example.invalid"]}' /etc/docker/daemon.json > /tmp/dj && cp /tmp/dj /etc/docker/daemon.json
+fi
 export WFA_VERSION="$installed" WFA_FLOOR="$installed"
-rc=$(run second)
+if has_options; then
+  rc=$(run second --role aio-conductor --no-update)
+else
+  rc=$(run second)
+fi
 unset WFA_VERSION WFA_FLOOR
 [ "$rc" = 0 ] || { show_tail second; fail "pinned second run exited $rc"; }
 [ -f /docker/existing-data ] || fail "second run deleted existing Docker data"
+if has_options; then
+  jq -e '."registry-mirrors"[0] == "https://mirror.example.invalid" and ."data-root" == "/docker"' /etc/docker/daemon.json >/dev/null ||
+    fail "the second run lost the customer's daemon.json setting or the /docker data root"
+  ls /etc/docker/daemon.json.witfoo-*.bak >/dev/null 2>&1 || fail "the second run changed daemon.json without keeping the old copy"
+  grep -Eq 'role aio-conductor needs (at least )?6' /tmp/second.log || { show_tail second; fail "--role did not check the role's CPU minimum"; }
+  [ -s /var/log/witfoo-install.log ] || fail "no install log at /var/log/witfoo-install.log"
+fi
 if [ "$family" = deb ]; then
   [ -z "$(apt-mark showhold)" ] || fail "the pinned run left packages on hold: $(apt-mark showhold | tr '\n' ' ')"
 fi
