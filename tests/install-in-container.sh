@@ -5,6 +5,7 @@
 #   tests/install-in-container.sh <image> <script>
 #   tests/install-in-container.sh ubuntu:24.04 ubuntu-install.sh
 #   tests/install-in-container.sh almalinux:10 rhel-install.sh
+#   tests/install-in-container.sh almalinux:9 rhel-install.sh
 #
 # The container has no systemd as PID 1, so systemctl is replaced by a stub that succeeds. That
 # makes this a test of the package, repository and file steps, not of services starting: it
@@ -12,8 +13,9 @@
 # pinned to the installed WFA (the image build's mode), keeps existing Docker data, enforces
 # WFA_FLOOR, and refuses to run without root. Scripts that take options (rhel-install.sh) are
 # also checked for --help, a bad option, --check-only changing nothing, --role, and keeping the
-# customer's own settings in an existing /etc/docker/daemon.json. AlmaLinux 10 stands in for RHEL 10,
-# whose repositories need a subscription.
+# customer's own settings in an existing /etc/docker/daemon.json. AlmaLinux 9 and 10 stand in for
+# RHEL 9 and 10, whose repositories need a subscription; because WitFoo supports only RHEL itself,
+# the test first checks that the script refuses a rebuild, then passes --allow-unsupported-os.
 #
 # Exits non-zero, naming the failed check, if anything is wrong.
 set -Eeuo pipefail
@@ -48,9 +50,19 @@ fi
 printf '#!/bin/sh\nexit 0\n' > /usr/bin/systemctl
 chmod +x /usr/bin/systemctl
 
-run() { local name="$1"; shift; bash "/src/$SCRIPT" "$@" > "/tmp/$name.log" 2>&1; echo $?; }
+base_args=()
+run() { local name="$1"; shift; bash "/src/$SCRIPT" "${base_args[@]}" "$@" > "/tmp/$name.log" 2>&1; echo $?; }
 has_options() { grep -q -- "--check-only" "/src/$SCRIPT"; }
 show_tail() { echo "--- last lines of $1:"; tail -25 "/tmp/$1.log"; }
+
+if has_options && [ "$family" = rpm ] && [ "$(. /etc/os-release; echo "${ID:-}")" != rhel ]; then
+  # WitFoo supports Red Hat Enterprise Linux only: a rebuild must be refused unless the operator
+  # opts in, and nothing may be installed by the refusal.
+  rc=$(run rebuild --check-only)
+  [ "$rc" = 1 ] || { show_tail rebuild; fail "a RHEL rebuild was not refused without --allow-unsupported-os (exit $rc)"; }
+  grep -q 'not Red Hat Enterprise Linux' /tmp/rebuild.log || { show_tail rebuild; fail "the rebuild refusal did not say why"; }
+  base_args=(--allow-unsupported-os)
+fi
 
 if has_options; then
   rc=$(run help --help)

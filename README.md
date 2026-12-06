@@ -2,7 +2,7 @@
 
 WitFoo software is deployed to a **WitFoo Appliance**. Follow these three steps to get up and running:
 
-1. **Deploy the Appliance** — Select a deployment target below (hypervisor image, cloud marketplace, or your own Ubuntu 24 or RHEL 10 system) and launch the instance. For RHEL, see [Install on RHEL 10](RHEL_INSTALL.md): WitFoo does not provide RHEL images.
+1. **Deploy the Appliance** — Select a deployment target below (hypervisor image, cloud marketplace, or your own Ubuntu 24, RHEL 9 or RHEL 10 system) and launch the instance. For RHEL, see [Install on RHEL 9 or 10](RHEL_INSTALL.md): WitFoo does not provide RHEL images.
 2. **Expand Disk as Needed** — If your workload requires additional storage, [expand the disk](EXPAND_DISK.md) before or after setup. This is critical for AIO and Data Node roles — the `/data` partition must stay at least 50% free for database health.
 3. **SSH in and run setup** — On a hypervisor image, do the first login on the VM console and set a new password first (see [Default Credentials](#on-prem--hypervisor)). Then connect to the appliance via SSH and run `sudo ./setup.sh` to configure the appliance role. For details on the configuration wizard, see [WFA Configure Documentation](https://docs.witfoo.com/getting-started/wfa-configure/). If setup.sh is not present, run the appropriate commands for your OS:
    - **Ubuntu**: `sudo apt update && sudo apt upgrade -y && sudo wfa configure`
@@ -27,7 +27,7 @@ The Ubuntu 24 images are version **1.2.1-2** (WitFoo Agent 2.5.10), released Dec
 | <img src="logos/hyper-v.png" alt="Hyper-V" width="200"> | [⬇️](https://downloads.witfoo.com/witfoo-appliance-hyperv-ubuntu24.zip) VHDX + import script |
 | <img src="logos/qemu.png" alt="QEMU" width="200"> | [⬇️](https://downloads.witfoo.com/witfoo-appliance-qemu-ubuntu24.zip) QCOW2 |
 
-> **Red Hat Enterprise Linux:** WitFoo does not provide RHEL images. Install RHEL 10 in your hypervisor with your own Red Hat subscription, then run [rhel-install.sh](rhel-install.sh). See [Install on RHEL 10](RHEL_INSTALL.md).
+> **Red Hat Enterprise Linux:** WitFoo does not provide RHEL images. Install RHEL 9 or 10 in your hypervisor with your own Red Hat subscription, then run [rhel-install.sh](rhel-install.sh). See [Install on RHEL 9 or 10](RHEL_INSTALL.md).
 
 ### Check your download
 
@@ -108,7 +108,7 @@ Use these on a physical server, or on a VM or cloud instance you installed yours
 | Platform | Script | Guide |
 | --- | --- | --- |
 | Ubuntu 24 | [ubuntu-install.sh](ubuntu-install.sh) | [Installation](https://docs.witfoo.com/getting-started/installation/#option-c-bare-metal) |
-| RHEL 10 | [rhel-install.sh](rhel-install.sh) | [Install on RHEL 10](RHEL_INSTALL.md): your own RHEL 10 system and Red Hat subscription. Start with `sudo ./rhel-install.sh --check-only`. |
+| RHEL 9 or 10 | [rhel-install.sh](rhel-install.sh) | [Install on RHEL 9 or 10](RHEL_INSTALL.md): your own RHEL system and Red Hat subscription. Start with `sudo ./rhel-install.sh --check-only`. |
 
 ## Appliance Scripts
 
@@ -123,14 +123,16 @@ Use these on a physical server, or on a VM or cloud instance you installed yours
 
 ## WitFoo Appliance Roles
 
-| WitFoo Role | CPU Cores (minimum) | CPU Cores (recommended) | RAM (minimum) | RAM (recommended) |
-| --- | --- | --- | --- | --- |
-| Conductor | 4 CPU | 6 CPU | 8GB | 12GB |
-| Console | 4 CPU | 6 CPU | 8GB | 12GB |
-| Analytics AIO with Conductor | 12 CPU | 18 CPU | 16GB | 24GB |
-| Analytics AIO no Conductor | 8 CPU | 12 CPU | 12GB | 18GB |
-| Analytics Node | 6 CPU | 9 CPU | 8GB | 12GB |
-| Data Node | 4 CPU | 6 CPU | 8GB | 12GB |
+| WitFoo Role | CPU (minimum) | RAM (minimum) | Disk (advised) |
+| --- | --- | --- | --- |
+| Conductor | 2 CPU | 8GB | — |
+| Console | 1 CPU | 4GB | — |
+| Analytics AIO with Conductor | 6 CPU | 28GB | 200GB |
+| Analytics AIO no Conductor | 4 CPU | 20GB | 200GB |
+| Analytics Node | 2 CPU | 8GB | 100GB |
+| Data Node | 2 CPU | 12GB | 500GB |
+
+These are the minimums the configuration wizard (`wfa configure`) checks; CPU means logical CPUs. For production, 16 CPU, 32GB RAM and 1TB of disk is recommended ([installation guide](https://docs.witfoo.com/getting-started/installation/#hardware-requirements)).
 
 > **Note:** CPU performance varies significantly across processor architectures. Not all cores are equal — newer processors can handle higher throughput with fewer cores. See [Benchmarks](BENCHMARKS.md) for tested configurations and throughput ratings.
 
@@ -170,7 +172,7 @@ See [EXPAND_DISK.md](EXPAND_DISK.md) for step-by-step instructions on expanding 
 
 ## Disk Partition Layout
 
-All appliance images use LVM with the following partition layout. On your own RHEL 10 system, create it when you install RHEL ([Install on RHEL 10](RHEL_INSTALL.md#1-install-rhel-10) has a kickstart example). These partitions are critical for stable performance — isolating Docker storage, logs, audit trails, and application data prevents any single volume from starving the others. If building on bare metal, do not skip meeting these minimums.
+All appliance images use LVM with the following partition layout. On your own RHEL 9 or 10 system, create it when you install RHEL ([Install on RHEL 9 or 10](RHEL_INSTALL.md#1-install-rhel) has a kickstart example). These partitions are critical for stable performance — isolating Docker storage, logs, audit trails, and application data prevents any single volume from starving the others. If building on bare metal, do not skip meeting these minimums.
 
 | Mount Point | Size | Purpose |
 | --- | --- | --- |

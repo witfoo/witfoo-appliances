@@ -7,10 +7,10 @@
 | Conductor | 2 CPU | 8GB |
 | Reporter | 2 CPU | 16GB |
 | Console | 1 CPU | 4GB |
-| Analytics All-In-One with Conductor | 6 CPU | 24GB |
-| Analytics All-In-One | 4 CPU | 16GB |
-| Analytics Data Node | 2 CPU | 8GB |
-| Analytics Node | 2 CPU | 6GB |
+| Analytics All-In-One with Conductor | 6 CPU | 28GB |
+| Analytics All-In-One | 4 CPU | 20GB |
+| Analytics Data Node | 2 CPU | 12GB |
+| Analytics Node | 2 CPU | 8GB |
 
 ---
 
