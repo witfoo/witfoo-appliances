@@ -10,7 +10,7 @@ This works the same on bare metal, on a VM in any hypervisor, and on a RHEL inst
 - **Red Hat Enterprise Linux itself.** Rebuilds such as Rocky Linux, AlmaLinux and Oracle Linux are not supported: the script stops on them unless you pass `--allow-unsupported-os`, and an install made that way is unsupported.
 - **CPU, memory and disk** for the role the appliance will take: see the table in [step 3](#3-check-the-system). `wfa configure` checks CPU and memory again.
 - **The partition layout** in [Disk Partition Layout](README.md#disk-partition-layout): `/docker`, `/var/log`, `/var/log/audit`, `/cassandra_commit` and `/data` each on their own volume, about 280 GB in all. Create it when you install RHEL (step 1 below). It is hard to change afterwards.
-- **Outbound HTTPS** from the appliance to `download.docker.com` (Docker CE), `witfoo-dev.github.io` (the WitFoo Agent) and Red Hat's content delivery network, your Satellite, or your cloud provider's RHEL repositories. If you use a proxy, set `proxy=` in `/etc/dnf/dnf.conf` and export `https_proxy` before running the script. The script downloads from the internet; for an air-gapped install, [open a ticket](https://witfoo.zendesk.com/hc/en-us/requests/new).
+- **Outbound HTTPS** from the appliance to `download.docker.com` (Docker CE), `witfoo-dev.github.io` (the WitFoo Agent) and Red Hat's content delivery network, your Satellite, or your cloud provider's RHEL repositories. If you use a proxy, set `proxy=` in `/etc/dnf/dnf.conf`, export `https_proxy` (and `no_proxy` if you need it), and run the script with `sudo --preserve-env=https_proxy,no_proxy ./rhel-install.sh`: `sudo` drops those variables otherwise, and the script's reachability check fails. The script downloads from the internet; for an air-gapped install, [open a ticket](https://witfoo.zendesk.com/hc/en-us/requests/new).
 
 The script creates no user and sets no WitFoo password: you log in with the admin account you created when you installed RHEL. Any account that can use `sudo` can run `wfa`.
 
@@ -106,7 +106,7 @@ The script:
 3. removes packages that conflict with Docker CE (`podman`, `runc` and old Docker packages). If podman has containers or images, the script asks first; with no terminal it stops unless you pass `--yes`. Podman's data in `/var/lib/containers` is left in place;
 4. downloads Docker's and WitFoo's package signing keys and checks each against its published fingerprint before trusting it. A key that does not match stops the install. WitFoo's repository is written with signed-metadata checking (`repo_gpgcheck=1`) and pinned to your RHEL major version;
 5. installs Docker CE from Docker's RHEL repository, with its data in `/docker`. An existing `/etc/docker/daemon.json` keeps its other settings, and the previous copy is saved beside it;
-6. when SELinux is enabled, labels `/docker` the way SELinux labels Docker's default location, `/var/lib/docker`. SELinux stays enforcing;
+6. when SELinux is enabled, labels `/docker` the way SELinux labels Docker's default location, `/var/lib/docker`. The SELinux mode is not changed;
 7. installs the guest tools for your hypervisor (`hyperv-daemons`, `open-vm-tools` or `qemu-guest-agent`) and `cloud-utils-growpart` for expand-disk.sh;
 8. caps the systemd journal so `/var/log` cannot fill up;
 9. installs the WitFoo Agent from WitFoo's package repository;
@@ -171,7 +171,7 @@ Every appliance made from one of those images shares the same SSH host keys, mac
 sudo hostnamectl set-hostname <a-name-unique-to-this-vm>
 sudo rm -f /etc/ssh/ssh_host_*
 sudo rm -f /etc/machine-id && sudo systemd-machine-id-setup
-sudo systemctl stop wfad wfad-helper docker.socket docker && sudo rm -f /docker/engine-id
+sudo systemctl stop wfad wfad-helper docker.socket docker; sudo rm -f /docker/engine-id
 sudo reboot
 ```
 

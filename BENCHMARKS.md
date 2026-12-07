@@ -2,10 +2,10 @@
 
 ## Minimum Hardware Requirements
 
-| WitFoo Appliance | CPU Cores (minimum) | RAM (minimum) |
+| WitFoo Appliance | Logical CPUs (minimum) | RAM (minimum) |
 | --- | :---: | :---: |
 | Conductor | 2 CPU | 8GB |
-| Reporter | 2 CPU | 16GB |
+| Reporter (an Analytics All-In-One role, WFA 2.5.11 and later) | 4 CPU (6 with Conductor) | 20GB (28GB with Conductor) |
 | Console | 1 CPU | 4GB |
 | Analytics All-In-One with Conductor | 6 CPU | 28GB |
 | Analytics All-In-One | 4 CPU | 20GB |
