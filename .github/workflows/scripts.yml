@@ -38,13 +38,35 @@ jobs:
         include:
           - image: ubuntu:24.04
             script: ubuntu-install.sh
-          # AlmaLinux 10 stands in for RHEL 10, whose repositories need a subscription.
+          # AlmaLinux 9 and 10 stand in for RHEL 9 and 10, whose repositories need a subscription.
+          # The test checks that the script refuses them, then installs with --allow-unsupported-os.
           - image: almalinux:10
+            script: rhel-install.sh
+          - image: almalinux:9
             script: rhel-install.sh
     steps:
       - uses: actions/checkout@v4
       - name: Install ${{ matrix.script }} in ${{ matrix.image }}
         run: tests/install-in-container.sh "${{ matrix.image }}" "${{ matrix.script }}"
+
+  rhel-check-only:
+    # Red Hat's freely redistributable UBI images report ID=rhel, so they exercise the RHEL branch
+    # of the checks (OS version, repositories, reachability) that the AlmaLinux legs skip. UBI's
+    # reduced repositories cannot complete a full install, so this leg runs --check-only.
+    needs: shellcheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["registry.access.redhat.com/ubi10/ubi", "registry.access.redhat.com/ubi9/ubi"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: rhel-install.sh --check-only in ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" \
+            bash /src/rhel-install.sh --check-only --role conductor | tee check.log
+          grep -q 'Nothing was changed (--check-only)' check.log
 
   expand-disk:
     needs: shellcheck

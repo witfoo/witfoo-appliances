@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Install the WitFoo Appliance software (Docker CE, the WitFoo Agent and related tools) on a
-# Red Hat Enterprise Linux 10 system that you installed and subscribed yourself.
+# Red Hat Enterprise Linux 9 or 10 system that you installed and subscribed yourself.
 #
 # WitFoo does not publish RHEL images. You provide the RHEL system and its subscription; this
 # script turns it into a WitFoo Appliance. See RHEL_INSTALL.md for the full guide.
@@ -11,11 +11,12 @@
 #   sudo ./rhel-install.sh --help                  every option
 #
 # Before running it:
-#   1. Install RHEL 10 with the partition layout in README.md ("Disk Partition Layout").
-#   2. Register it with your own Red Hat subscription: sudo subscription-manager register
+#   1. Install RHEL 9 or 10 with the partition layout in README.md ("Disk Partition Layout").
+#   2. Make sure it can install packages: register it with your own Red Hat subscription
+#      (sudo subscription-manager register), or use a cloud provider's pay-as-you-go RHEL image.
 #
 # The script is safe to run again on a system it has already installed: it changes package,
-# repository and firewall configuration only, and never deletes Docker data.
+# repository, SELinux labelling and firewall configuration only, and never deletes Docker data.
 #
 # Every run is logged to /var/log/witfoo-install.log.
 set -Eeuo pipefail
@@ -24,37 +25,50 @@ fail() { echo "ERROR on line $1 — install aborted. The log is in ${LOG_FILE:-/
 trap 'fail $LINENO' ERR
 
 LOG_FILE=/var/log/witfoo-install.log
-SUPPORTED_RHEL_MAJOR=10
-DOCKER_REPO_URL=https://download.docker.com/linux/rhel/docker-ce.repo
-WITFOO_REPO_URL=https://witfoo-dev.github.io/rpm/witfoo.repo
+SUPPORTED_RHEL_MAJORS="9 10"
 DOCKER_DATA_ROOT=/docker
+
+# Package sources and the signing keys this script trusts. Each key is downloaded, checked against
+# its fingerprint, and only then imported; a key that does not match stops the install.
+DOCKER_REPO_URL=https://download.docker.com/linux/rhel/docker-ce.repo
+DOCKER_KEY_URL=https://download.docker.com/linux/rhel/gpg
+DOCKER_KEY_FPR=060A61C51B558A7F742B77AAC52FEB6B621E9F35
+DOCKER_KEY_FILE=/etc/pki/rpm-gpg/RPM-GPG-KEY-docker-ce
+WITFOO_REPO_BASE=https://witfoo-dev.github.io/rpm
+WITFOO_KEY_URL=https://witfoo-dev.github.io/rpm/RPM-GPG-KEY-witfoo
+WITFOO_KEY_FPR=B4F232755BB72904C6F9B64C734EB6D67F7200ED
+WITFOO_KEY_FILE=/etc/pki/rpm-gpg/RPM-GPG-KEY-witfoo
 
 usage() {
   cat <<'USAGE'
 Usage: sudo ./rhel-install.sh [options]
 
-Installs Docker CE, the WitFoo Agent (WFA) and related tools on a RHEL 10 system that you
-installed and registered with your own Red Hat subscription. Then run `sudo wfa configure`.
+Installs Docker CE, the WitFoo Agent (WFA) and related tools on a Red Hat Enterprise Linux 9 or 10
+system that you installed yourself and that can install packages from RHEL's BaseOS and AppStream
+repositories (your own subscription, a Satellite, or a cloud pay-as-you-go RHEL image).
+Then run `sudo wfa configure`.
 
 Options:
-  --check-only            Run every check and report. Change nothing.
-  --role ROLE             The role this appliance will take. Checks CPU, memory and disk
-                          against that role's minimums and, when firewalld is running, opens
-                          the role's ports. ROLE is one of:
+  --check-only            Run every check and report. Change nothing (dnf's metadata cache is
+                          refreshed to prove the repositories can be reached).
+  --role ROLE             The role this appliance will take. Checks CPU and memory against that
+                          role's minimums and, when firewalld is running, opens the ports the
+                          role serves. ROLE is one of:
                             aio-conductor  Analytics AIO with Conductor
                             aio            Analytics AIO (no Conductor)
                             processing     Analytics Processing Node
                             data           Analytics Data Node
                             conductor      Conductor
                             console        Console
-  --netflow               With --role conductor or aio-conductor, also open 2055/udp (turn the
-                          NetFlow/IPFIX listener on in the Conductor UI as well).
-  --no-firewall           Do not change firewalld. The ports the role needs are listed instead.
+  --no-firewall           Do not change firewalld. The ports each role serves are listed instead.
   --no-update             Skip the full system update (dnf update). Packages the install
                           needs are still installed at their current versions.
-  --allow-unsupported-os  Continue on a RHEL major version other than 10.
+  --allow-unsupported-os  Install on a system WitFoo does not support: a RHEL version other than
+                          9 or 10, or a rebuild such as Rocky Linux, AlmaLinux or Oracle Linux.
   -y, --yes               Answer yes to every question (for unattended installs).
   -h, --help              Show this help.
+
+The installer never turns firewalld on. If it is running, SSH stays allowed.
 
 Environment (used by automated builds; leave unset for a normal install):
   WFA_VERSION   install exactly this WFA version
@@ -69,7 +83,6 @@ USAGE
 
 CHECK_ONLY=0
 ROLE=""
-NETFLOW=0
 FIREWALL=1
 DO_UPDATE=1
 ALLOW_UNSUPPORTED_OS=0
@@ -84,7 +97,6 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --role=*) ROLE="${1#--role=}" ;;
-    --netflow) NETFLOW=1 ;;
     --no-firewall) FIREWALL=0 ;;
     --no-update) DO_UPDATE=0 ;;
     --allow-unsupported-os) ALLOW_UNSUPPORTED_OS=1 ;;
@@ -99,10 +111,6 @@ case "$ROLE" in
   "" | aio-conductor | aio | processing | data | conductor | console) ;;
   *) echo "Unknown role: $ROLE (see --help)" >&2; exit 1 ;;
 esac
-if [ "$NETFLOW" = 1 ] && [ "$ROLE" != conductor ] && [ "$ROLE" != aio-conductor ]; then
-  echo "--netflow applies only with --role conductor or --role aio-conductor" >&2
-  exit 1
-fi
 
 # Optional pins, set by automated builds so every install carries a known WFA. Leave them unset
 # on a normal install, which gets the latest WFA.
@@ -155,33 +163,63 @@ confirm() {
 have_systemd() { [ -d /run/systemd/system ]; }
 
 # Role minimums, as the configuration wizard (`wfa configure`) checks them:
-#   role:logical CPUs:memory GiB:disk GiB (0 = no disk minimum)
+#   logical CPUs, memory GiB (rounded up, as WFA rounds it)
 role_minimums() {
   case "$1" in
-    aio-conductor) echo "6 28 200" ;;
-    aio) echo "4 20 200" ;;
-    processing) echo "2 8 100" ;;
-    data) echo "2 12 500" ;;
-    conductor) echo "2 8 0" ;;
-    console) echo "1 4 0" ;;
+    aio-conductor) echo "6 28" ;;
+    aio) echo "4 20" ;;
+    processing) echo "2 8" ;;
+    data) echo "2 12" ;;
+    conductor) echo "2 8" ;;
+    console) echo "1 4" ;;
   esac
 }
 
-# Ports a role receives on, for firewalld (port/protocol). 22/tcp is already open in RHEL's
-# default zone. Narrow the sources afterwards: see "Firewall" in RHEL_INSTALL.md.
+# Ports each role serves to other systems (port/protocol), opened in firewalld when it is running.
+# A Data node serves no web UI.
 role_ports() {
-  local ports=(443/tcp)
   case "$1" in
-    conductor | aio-conductor)
-      ports+=(514/tcp 514/udp 6514/tcp 7514/tcp 5044-5045/tcp)
-      if [ "$NETFLOW" = 1 ]; then ports+=(2055/udp); fi
-      ;;
+    conductor) printf '%s\n' 443/tcp 514/tcp 514/udp 6514/tcp 7514/tcp 5044-5045/tcp ;;
+    aio-conductor) printf '%s\n' 443/tcp 514/tcp 514/udp 6514/tcp 7514/tcp 5044-5045/tcp 8443/tcp ;;
+    aio | processing) printf '%s\n' 443/tcp 8443/tcp ;;
+    data) printf '%s\n' 9042/tcp ;;
+    console) printf '%s\n' 443/tcp ;;
   esac
+}
+
+# Ports the WitFoo Agent itself opens in firewalld's default zone each time it starts, in addition
+# to role_ports. It re-adds any port it manages at every start.
+wfa_extra_ports() {
   case "$1" in
-    aio | aio-conductor | processing) ports+=(8443/tcp) ;;
-    data) ports+=(9042/tcp) ;;
+    conductor) printf '%s\n' 2055/udp ;;
+    aio-conductor) printf '%s\n' 2055/udp 8090/tcp ;;
+    aio | processing) printf '%s\n' 8090/tcp ;;
+    data) printf '%s\n' 443/tcp 7001/tcp ;;
   esac
-  printf '%s\n' "${ports[@]}"
+}
+
+# import_key URL FINGERPRINT FILE: download a signing key, refuse it unless it is exactly one
+# primary key with that fingerprint, then save it to FILE and import it into rpm.
+import_key() {
+  local url="$1" want="$2" dest="$3" tmp gh fprs
+  tmp="$(mktemp)"
+  gh="$(mktemp -d)"
+  curl -fsSL --max-time 60 "$url" -o "$tmp"
+  fprs="$(GNUPGHOME="$gh" gpg --batch --quiet --with-colons --show-keys "$tmp" 2>/dev/null |
+    awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }' || true)"
+  rm -rf "$gh"
+  if [ "$fprs" != "$want" ]; then
+    rm -f "$tmp"
+    echo "ERROR: the signing key at $url is not the expected key." >&2
+    echo "       expected fingerprint: $want" >&2
+    echo "       found:                ${fprs:-no key}" >&2
+    echo "       Nothing from that repository was installed. Check for a proxy rewriting downloads, or open a ticket." >&2
+    exit 1
+  fi
+  install -m 0644 "$tmp" "$dest"
+  rm -f "$tmp"
+  rpm --import "$dest"
+  echo "    key ${want} checked and imported (${dest})"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -195,26 +233,33 @@ echo "==> Checking this system"
 PRETTY_NAME="${PRETTY_NAME:-unknown}"
 VERSION_ID="${VERSION_ID:-}"
 os_major="${VERSION_ID%%.*}"
-IS_RHEL=0
-case "${ID:-}" in
-  rhel)
-    IS_RHEL=1
-    if [ "$os_major" = "$SUPPORTED_RHEL_MAJOR" ]; then
-      ok "operating system: ${PRETTY_NAME}"
-    elif [ "$ALLOW_UNSUPPORTED_OS" = 1 ]; then
-      warn "this script supports RHEL ${SUPPORTED_RHEL_MAJOR}; this system is ${PRETTY_NAME} (continuing: --allow-unsupported-os)."
-    else
-      check_failed "this script supports RHEL ${SUPPORTED_RHEL_MAJOR}; this system is ${PRETTY_NAME}. Use --allow-unsupported-os to continue anyway."
-    fi
-    ;;
-  *)
-    if [[ " ${ID_LIKE:-} " == *" rhel "* ]]; then
-      warn "this system is ${PRETTY_NAME}, not Red Hat Enterprise Linux. WitFoo supports RHEL ${SUPPORTED_RHEL_MAJOR}; the install continues, unsupported."
-    else
-      check_failed "this script is for RHEL ${SUPPORTED_RHEL_MAJOR}; this system is ${PRETTY_NAME}. On Ubuntu 24.04 use ubuntu-install.sh."
-    fi
-    ;;
-esac
+IS_EL=0
+SUPPORTED=1
+major_supported() { [[ " $SUPPORTED_RHEL_MAJORS " == *" $os_major "* ]]; }
+
+if [ "${ID:-}" = rhel ]; then
+  IS_EL=1
+  if major_supported; then
+    ok "operating system: ${PRETTY_NAME}"
+  elif [ "$ALLOW_UNSUPPORTED_OS" = 1 ]; then
+    SUPPORTED=0
+    warn "WitFoo supports RHEL 9 and 10; this system is ${PRETTY_NAME}. Continuing, unsupported (--allow-unsupported-os)."
+  else
+    check_failed "WitFoo supports RHEL 9 and 10; this system is ${PRETTY_NAME}. Use --allow-unsupported-os to install anyway, unsupported."
+  fi
+elif [[ " rocky almalinux ol centos " == *" ${ID:-none} "* || " ${ID_LIKE:-} " == *" rhel "* || " ${ID_LIKE:-} " == *" centos "* ]]; then
+  # A rebuild of RHEL (Rocky Linux, AlmaLinux, Oracle Linux, CentOS Stream). It usually works, but
+  # WitFoo supports Red Hat Enterprise Linux on the customer's own subscription.
+  IS_EL=1
+  if [ "$ALLOW_UNSUPPORTED_OS" = 1 ]; then
+    SUPPORTED=0
+    warn "this system is ${PRETTY_NAME}, not Red Hat Enterprise Linux. WitFoo supports RHEL 9 and 10 only. Continuing, unsupported (--allow-unsupported-os)."
+  else
+    check_failed "this system is ${PRETTY_NAME}, not Red Hat Enterprise Linux. WitFoo supports RHEL 9 and 10 on your own subscription. Use --allow-unsupported-os to install anyway, unsupported."
+  fi
+else
+  check_failed "this script is for Red Hat Enterprise Linux 9 or 10; this system is ${PRETTY_NAME}. On Ubuntu 24.04 use ubuntu-install.sh."
+fi
 
 arch="$(uname -m)"
 if [ "$arch" = x86_64 ]; then
@@ -223,10 +268,11 @@ else
   check_failed "WitFoo appliances need x86_64; this system is ${arch}."
 fi
 
-# Subscription and repositories. Docker CE needs packages from BaseOS and AppStream, so the
-# system must already be registered with Red Hat (or point at a Satellite or mirror of them).
-# This script never registers the system and never handles Red Hat credentials.
-if [ "$IS_RHEL" = 1 ]; then
+# Package repositories. Docker CE needs packages from BaseOS and AppStream. They come from your own
+# subscription (subscription-manager), a Satellite or mirror, or a cloud provider's RHEL
+# repositories on a pay-as-you-go image. This script never registers the system and never handles
+# Red Hat credentials.
+if [ "$IS_EL" = 1 ]; then
   registered=0
   if command -v subscription-manager >/dev/null 2>&1 && subscription-manager identity >/dev/null 2>&1; then
     registered=1
@@ -240,21 +286,28 @@ if [ "$IS_RHEL" = 1 ]; then
     if [ "$registered" = 1 ]; then
       ok "registered with Red Hat; BaseOS and AppStream repositories enabled"
     else
-      warn "not registered with subscription-manager, but BaseOS and AppStream are enabled (a Satellite or mirror?). Continuing."
+      ok "BaseOS and AppStream repositories enabled (not registered with subscription-manager: a Satellite, mirror or cloud RHEL image)"
     fi
-  elif [ "$registered" = 0 ]; then
-    check_failed "this system is not registered with Red Hat, so it cannot install packages. Register it with your own subscription first: sudo subscription-manager register"
+    # Prove the repositories can actually be reached before anything is changed.
+    if dnf -q makecache >/dev/null 2>&1; then
+      ok "dnf can download from the enabled repositories"
+    else
+      check_failed "BaseOS and AppStream are enabled, but dnf cannot download from them (dnf makecache failed). Check DNS, outbound HTTPS, any proxy (proxy= in /etc/dnf/dnf.conf) and your subscription or cloud repositories."
+    fi
+  elif [ "$registered" = 1 ]; then
+    check_failed "registered with Red Hat, but the BaseOS and AppStream repositories are not both enabled. Enable them: sudo subscription-manager repos --enable rhel-${os_major}-for-x86_64-baseos-rpms --enable rhel-${os_major}-for-x86_64-appstream-rpms"
   else
-    check_failed "registered, but the BaseOS and AppStream repositories are not both enabled. Enable them: sudo subscription-manager repos --enable rhel-${os_major}-for-x86_64-baseos-rpms --enable rhel-${os_major}-for-x86_64-appstream-rpms"
+    check_failed "no BaseOS and AppStream repositories are enabled, so this system cannot install packages. On RHEL with your own subscription, register it: sudo subscription-manager register. On a cloud pay-as-you-go RHEL image, check that the provider's RHEL repositories are enabled (dnf repolist)."
   fi
 fi
 
-# Reach the two package sources this script adds. A proxy must be set in /etc/dnf/dnf.conf
-# (proxy=) and, for curl, in https_proxy before running the script.
+# Reach the two package sources this script adds, at this system's major version. A proxy must be
+# set in /etc/dnf/dnf.conf (proxy=) and, for curl, in https_proxy before running the script.
 if command -v curl >/dev/null 2>&1; then
-  for url in "$DOCKER_REPO_URL" "$WITFOO_REPO_URL"; do
+  for url in "https://download.docker.com/linux/rhel/${os_major}/x86_64/stable/repodata/repomd.xml" \
+             "${WITFOO_REPO_BASE}/rhel${os_major}/repodata/repomd.xml"; do
     if curl -fsS -o /dev/null --max-time 20 "$url"; then
-      ok "can reach ${url%/*}/"
+      ok "can reach ${url%/repodata/*}/"
     else
       check_failed "cannot reach ${url}. The install downloads Docker CE and the WitFoo Agent from the internet; check DNS, outbound HTTPS and any proxy."
     fi
@@ -263,15 +316,15 @@ else
   warn "curl is not installed, so the internet checks were skipped (it is installed below)."
 fi
 
-# CPU and memory, against the role's minimums when a role was given.
+# CPU and memory, against the role's minimums when a role was given. Memory is rounded up to whole
+# GiB, as `wfa configure` rounds it.
 cpus="$(nproc)"
-mem_gib="$(awk '/^MemTotal:/ { printf "%d", ($2 + 524288) / 1048576 }' /proc/meminfo)"
+mem_gib="$(awk '/^MemTotal:/ { printf "%d", ($2 + 1048575) / 1048576 }' /proc/meminfo)"
 if [ -n "$ROLE" ]; then
-  read -r min_cpu min_mem min_disk <<<"$(role_minimums "$ROLE")"
+  read -r min_cpu min_mem <<<"$(role_minimums "$ROLE")"
   if [ "$cpus" -ge "$min_cpu" ]; then ok "${cpus} logical CPUs (role ${ROLE} needs ${min_cpu})"
   else warn "${cpus} logical CPUs; role ${ROLE} needs at least ${min_cpu}. \`wfa configure\` checks this again."; fi
-  # MemTotal is a little under the installed memory, so allow 1 GiB of slack.
-  if [ $((mem_gib + 1)) -ge "$min_mem" ]; then ok "${mem_gib} GiB memory (role ${ROLE} needs ${min_mem})"
+  if [ "$mem_gib" -ge "$min_mem" ]; then ok "${mem_gib} GiB memory (role ${ROLE} needs ${min_mem})"
   else warn "${mem_gib} GiB memory; role ${ROLE} needs at least ${min_mem} GiB. \`wfa configure\` checks this again."; fi
 else
   ok "${cpus} logical CPUs, ${mem_gib} GiB memory (give --role to check them against a role)"
@@ -292,7 +345,8 @@ else
   warn "these paths are not separate volumes: ${missing_mounts[*]}. WitFoo services will run, but one volume filling up can starve the others. See \"Disk Partition Layout\" in README.md."
 fi
 
-# Free space: Docker images need room, and a data role needs its disk minimum on /data.
+# Free space for Docker images, and /data's size against the role's advised disk (advisory only;
+# WFA does not enforce disk either).
 free_gib() { df -P -BG "$1" 2>/dev/null | awk 'NR == 2 { sub(/G$/, "", $4); print $4 }'; }
 docker_dir="$DOCKER_DATA_ROOT"
 [ -d "$docker_dir" ] || docker_dir=/
@@ -300,18 +354,27 @@ docker_free="$(free_gib "$docker_dir")"
 if [ -n "$docker_free" ] && [ "$docker_free" -lt 20 ]; then
   warn "${docker_free} GiB free for Docker images (on ${docker_dir}); allow at least 20 GiB."
 fi
-if [ -n "$ROLE" ] && [ "${min_disk:-0}" -gt 0 ]; then
+case "$ROLE" in
+  aio-conductor | aio) min_disk=200 ;;
+  processing) min_disk=100 ;;
+  data) min_disk=500 ;;
+  *) min_disk=0 ;;
+esac
+if [ "$min_disk" -gt 0 ]; then
   data_dir=/data
   [ -d "$data_dir" ] || data_dir=/
   data_size="$(df -P -BG "$data_dir" 2>/dev/null | awk 'NR == 2 { sub(/G$/, "", $2); print $2 }')"
   if [ -n "$data_size" ] && [ "$data_size" -lt "$min_disk" ]; then
-    warn "${data_dir} is ${data_size} GiB; role ${ROLE} needs at least ${min_disk} GiB of disk. Keep /data at least 50% free (EXPAND_DISK.md)."
+    warn "${data_dir} is ${data_size} GiB; role ${ROLE} should have at least ${min_disk} GiB of disk. Keep /data at least 50% free (EXPAND_DISK.md)."
   fi
 fi
 
-# SELinux: reported, never changed. WitFoo appliances run with SELinux enforcing.
+# SELinux: reported here and never switched off. When it is enabled, /docker is labelled like
+# /var/lib/docker during the install.
+SELINUX_MODE=""
 if command -v getenforce >/dev/null 2>&1; then
-  ok "SELinux: $(getenforce)"
+  SELINUX_MODE="$(getenforce 2>/dev/null || true)"
+  ok "SELinux: ${SELINUX_MODE:-unknown}"
 fi
 
 # Podman and runc conflict with Docker CE and are removed below. If podman holds containers or
@@ -333,11 +396,13 @@ if command -v docker >/dev/null 2>&1 && have_systemd && systemctl -q is-active d
   fi
 fi
 
-# Firewall.
+# Firewall. The installer never turns firewalld on.
 FIREWALLD_ACTIVE=0
 if have_systemd && systemctl -q is-active firewalld 2>/dev/null && command -v firewall-cmd >/dev/null 2>&1; then
   FIREWALLD_ACTIVE=1
   ok "firewalld is running (default zone: $(firewall-cmd --get-default-zone 2>/dev/null || echo unknown))"
+elif have_systemd; then
+  ok "firewalld is not running; the installer leaves it off"
 fi
 
 if rpm -q wfa >/dev/null 2>&1; then
@@ -373,7 +438,11 @@ else
 fi
 
 echo "==> Installing prerequisite packages"
-dnf install -y dnf-plugins-core curl jq tcpdump wget nano zip unzip
+prereq_pkgs=(dnf-plugins-core gnupg2 jq tcpdump wget nano zip unzip)
+# RHEL 9 and 10 minimal installs ship curl-minimal, which conflicts with the full curl package.
+# Either provides the curl command this script needs, so add curl only when there is none.
+command -v curl >/dev/null 2>&1 || prereq_pkgs+=(curl)
+dnf install -y "${prereq_pkgs[@]}"
 
 # Remove packages that conflict with Docker CE. `|| true` because removing packages that are
 # not installed is not an error here.
@@ -390,7 +459,10 @@ dnf remove -y docker \
               runc || true
 
 echo "==> Installing Docker CE"
+import_key "$DOCKER_KEY_URL" "$DOCKER_KEY_FPR" "$DOCKER_KEY_FILE"
 dnf config-manager --add-repo "$DOCKER_REPO_URL"
+# Point the repository at the checked key rather than at the URL it was downloaded from.
+sed -i "s#^gpgkey=.*#gpgkey=file://${DOCKER_KEY_FILE}#" /etc/yum.repos.d/docker-ce.repo
 dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
 # Docker keeps its data on its own volume. Merge into an existing daemon.json, keeping any other
@@ -419,6 +491,23 @@ else
 }
 JSON
 fi
+
+# SELinux: label /docker exactly as container-selinux labels /var/lib/docker, before Docker uses
+# it. The equivalence rule is idempotent; restorecon on a large existing /docker can take minutes.
+# (An earlier version ran `setenforce 0`, which never persisted. WitFoo appliances run with SELinux
+# enforcing; an exception, if ever needed, belongs in a policy module.)
+if [ -n "$SELINUX_MODE" ] && [ "$SELINUX_MODE" != Disabled ]; then
+  echo "==> Labelling ${DOCKER_DATA_ROOT} for SELinux (as /var/lib/docker)"
+  dnf install -y policycoreutils-python-utils
+  [ -d "$DOCKER_DATA_ROOT" ] || mkdir -m 0711 "$DOCKER_DATA_ROOT"
+  fcontext_local="$(semanage fcontext -l -C 2>/dev/null || true)"
+  if ! grep -q "^${DOCKER_DATA_ROOT} = /var/lib/docker" <<<"$fcontext_local"; then
+    semanage fcontext -a -e /var/lib/docker "$DOCKER_DATA_ROOT"
+  fi
+  echo "    restorecon -R ${DOCKER_DATA_ROOT} (this can take a few minutes on a large volume)"
+  restorecon -R "$DOCKER_DATA_ROOT"
+fi
+
 systemctl enable docker
 # Restart only when the configuration changed: on a running appliance a restart stops every
 # WitFoo container for a moment.
@@ -427,11 +516,6 @@ if [ "$DAEMON_CHANGED" = 1 ]; then
 else
   systemctl start docker
 fi
-
-# NOTE: an earlier version ran `setenforce 0` here. It changed only the runtime mode and did not
-# persist, so every appliance came back SELinux-Enforcing on its first reboot regardless; WitFoo
-# appliances run correctly with SELinux enforcing. If a genuine SELinux exception is ever
-# needed, it belongs in a policy module, not a non-persistent toggle.
 
 # Guest tools for the hypervisor, if any. growpart (cloud-utils-growpart) is used by
 # expand-disk.sh everywhere. `linux-cloud-tools-*` is an Ubuntu name; hyperv-daemons is RHEL's.
@@ -468,8 +552,19 @@ Compress=yes
 JOURNAL
 systemctl restart systemd-journald
 
+# The WitFoo repository is written here, not fetched, so it pins this system's major version,
+# checks the signed repository metadata (repo_gpgcheck) and uses the key checked above.
 echo "==> Installing the WitFoo Agent (WFA)${WFA_VERSION:+ $WFA_VERSION}"
-dnf config-manager --add-repo "$WITFOO_REPO_URL"
+import_key "$WITFOO_KEY_URL" "$WITFOO_KEY_FPR" "$WITFOO_KEY_FILE"
+cat > /etc/yum.repos.d/witfoo.repo <<REPO
+[witfoo]
+name=WitFoo Repository for RHEL ${os_major} - \$basearch
+baseurl=${WITFOO_REPO_BASE}/rhel${os_major}
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file://${WITFOO_KEY_FILE}
+REPO
 dnf install -y "wfa${WFA_VERSION:+-$WFA_VERSION}"
 wfa_installed="$(rpm -q --qf '%{VERSION}' wfa)"
 if [ -n "$WFA_VERSION" ] && [ "$wfa_installed" != "$WFA_VERSION" ]; then
@@ -481,17 +576,26 @@ if [ -n "$WFA_FLOOR" ] && ! version_ge "$wfa_installed" "$WFA_FLOOR"; then
   exit 1
 fi
 
-# Firewall: open the role's ports in firewalld's default zone. Without a role, nothing is
-# opened and the per-role ports are listed in the summary.
+# Firewall: only when firewalld is already running. SSH stays allowed; with a role, the ports the
+# role serves are opened in the default zone.
 FIREWALL_DONE=()
-if [ "$FIREWALLD_ACTIVE" = 1 ] && [ "$FIREWALL" = 1 ] && [ -n "$ROLE" ]; then
-  echo "==> Opening the ${ROLE} ports in firewalld"
+if [ "$FIREWALLD_ACTIVE" = 1 ] && [ "$FIREWALL" = 1 ]; then
   zone="$(firewall-cmd --get-default-zone)"
-  while read -r p; do
-    firewall-cmd --permanent --zone "$zone" --add-port "$p" >/dev/null
-    FIREWALL_DONE+=("$p")
-  done < <(role_ports "$ROLE")
-  firewall-cmd --reload >/dev/null
+  if ! firewall-cmd --permanent --zone "$zone" --query-service=ssh >/dev/null 2>&1 &&
+     ! firewall-cmd --permanent --zone "$zone" --query-port=22/tcp >/dev/null 2>&1; then
+    firewall-cmd --permanent --zone "$zone" --add-service=ssh >/dev/null
+    FIREWALL_DONE+=(ssh)
+  fi
+  if [ -n "$ROLE" ]; then
+    echo "==> Opening the ${ROLE} ports in firewalld (zone ${zone})"
+    while read -r p; do
+      firewall-cmd --permanent --zone "$zone" --add-port "$p" >/dev/null
+      FIREWALL_DONE+=("$p")
+    done < <(role_ports "$ROLE")
+  fi
+  if [ "${#FIREWALL_DONE[@]}" -gt 0 ]; then
+    firewall-cmd --reload >/dev/null
+  fi
 fi
 
 # ---------------------------------------------------------------------------------------------
@@ -522,15 +626,28 @@ echo "Install complete."
 echo "  wfa version:  ${wfa_installed}"
 echo "  docker data:  ${DOCKER_DATA_ROOT}"
 echo "  log:          ${LOG_FILE}"
-if [ "${#FIREWALL_DONE[@]}" -gt 0 ]; then
-  echo "  firewalld:    opened ${FIREWALL_DONE[*]} to every source in the default zone."
-  echo "                Narrow the sources to the systems that need them (RHEL_INSTALL.md, \"Firewall\")."
-elif [ "$FIREWALLD_ACTIVE" = 1 ]; then
-  echo "  firewalld:    running; no ports were opened. Open the ports for this appliance's role:"
-  for r in aio-conductor aio processing data conductor console; do
-    echo "                  ${r}: $(role_ports "$r" | tr '\n' ' ')"
-  done
-  echo "                  sudo firewall-cmd --permanent --add-port=<port/protocol> && sudo firewall-cmd --reload"
+if [ "$SUPPORTED" = 0 ]; then
+  echo "  support:      UNSUPPORTED operating system (${PRETTY_NAME}); installed because of --allow-unsupported-os"
+fi
+if [ "$FIREWALLD_ACTIVE" = 1 ]; then
+  if [ "${#FIREWALL_DONE[@]}" -gt 0 ]; then
+    echo "  firewalld:    opened ${FIREWALL_DONE[*]} in the default zone."
+  else
+    echo "  firewalld:    running; no rules were changed."
+  fi
+  if [ -n "$ROLE" ]; then
+    extra="$(wfa_extra_ports "$ROLE" | tr '\n' ' ')"
+    if [ -n "$extra" ]; then
+      echo "                When the WitFoo Agent starts it also opens ${extra}and re-adds the ports it manages at every start."
+    fi
+  else
+    echo "                No role was given, so no role ports were opened. The ports each role serves:"
+    for r in aio-conductor aio processing data conductor console; do
+      echo "                  ${r}: $(role_ports "$r" | tr '\n' ' ')"
+    done
+  fi
+  echo "                To limit which systems can reach these ports, use a network or cloud firewall"
+  echo "                (RHEL_INSTALL.md, \"Firewall\")."
 fi
 if [ "${#WARNINGS[@]}" -gt 0 ]; then
   echo "  warnings:     ${#WARNINGS[@]} (each is above, starting WARNING:)"
