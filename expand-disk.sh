@@ -2,7 +2,7 @@
 # =============================================================================
 # expand-disk.sh — Expand /data partition to use all available disk space
 # =============================================================================
-# Compatible with: Ubuntu 24, RHEL 10
+# Compatible with: Ubuntu 24, RHEL 9 and 10
 # Hypervisors:     VMware, Hyper-V, QEMU/KVM
 # Cloud:           AWS, Azure, Google Cloud
 #

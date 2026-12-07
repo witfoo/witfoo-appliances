@@ -302,7 +302,8 @@ if [ "$IS_EL" = 1 ]; then
 fi
 
 # Reach the two package sources this script adds, at this system's major version. A proxy must be
-# set in /etc/dnf/dnf.conf (proxy=) and, for curl, in https_proxy before running the script.
+# set in /etc/dnf/dnf.conf (proxy=) and, for curl, in https_proxy. sudo drops https_proxy unless it is
+# kept: run the script as  sudo --preserve-env=https_proxy,no_proxy ./rhel-install.sh
 if command -v curl >/dev/null 2>&1; then
   for url in "https://download.docker.com/linux/rhel/${os_major}/x86_64/stable/repodata/repomd.xml" \
              "${WITFOO_REPO_BASE}/rhel${os_major}/repodata/repomd.xml"; do
@@ -381,7 +382,7 @@ fi
 # images, removing it is the customer's call.
 PODMAN_REMOVE_OK=1
 if rpm -q podman >/dev/null 2>&1; then
-  podman_items="$( (podman ps -aq 2>/dev/null; podman images -q 2>/dev/null) | wc -l)"
+  podman_items="$( (podman ps -aq 2>/dev/null || true; podman images -q 2>/dev/null || true) | wc -l)"
   if [ "$podman_items" -gt 0 ]; then
     warn "podman is installed and has ${podman_items} containers or images. Docker CE replaces podman, which is removed (its data in /var/lib/containers is left in place)."
     PODMAN_REMOVE_OK=0
@@ -629,7 +630,16 @@ echo "  log:          ${LOG_FILE}"
 if [ "$SUPPORTED" = 0 ]; then
   echo "  support:      UNSUPPORTED operating system (${PRETTY_NAME}); installed because of --allow-unsupported-os"
 fi
-if [ "$FIREWALLD_ACTIVE" = 1 ]; then
+if [ "$FIREWALL" = 0 ] && [ -n "$ROLE" ]; then
+  # --no-firewall with a role: list what the role serves, as the help promises.
+  echo "  firewalld:    not changed (--no-firewall). The ${ROLE} role serves $(role_ports "$ROLE" | tr '\n' ' ')"
+  extra="$(wfa_extra_ports "$ROLE" | tr '\n' ' ')"
+  if [ -n "$extra" ]; then
+    echo "                When the WitFoo Agent starts it also opens ${extra}in firewalld's default zone, if firewalld is running."
+  fi
+  echo "                To limit which systems can reach these ports, use a network or cloud firewall"
+  echo "                (RHEL_INSTALL.md, \"Firewall\")."
+elif [ "$FIREWALLD_ACTIVE" = 1 ]; then
   if [ "${#FIREWALL_DONE[@]}" -gt 0 ]; then
     echo "  firewalld:    opened ${FIREWALL_DONE[*]} in the default zone."
   else
