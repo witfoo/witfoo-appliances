@@ -10,7 +10,7 @@ This works the same on bare metal, on a VM in any hypervisor, and on a RHEL inst
 - **Red Hat Enterprise Linux itself.** Rebuilds such as Rocky Linux, AlmaLinux and Oracle Linux are not supported: the script stops on them unless you pass `--allow-unsupported-os`, and an install made that way is unsupported.
 - **CPU, memory and disk** for the role the appliance will take: see the table in [step 3](#3-check-the-system). `wfa configure` checks CPU and memory again.
 - **The partition layout** in [Disk Partition Layout](README.md#disk-partition-layout): `/docker`, `/var/log`, `/var/log/audit`, `/cassandra_commit` and `/data` each on their own volume, about 280 GB in all. Create it when you install RHEL (step 1 below). It is hard to change afterwards.
-- **Outbound HTTPS** from the appliance to `download.docker.com` (Docker CE), `witfoo-dev.github.io` (the WitFoo Agent) and Red Hat's content delivery network, your Satellite, or your cloud provider's RHEL repositories. If you use a proxy, set `proxy=` in `/etc/dnf/dnf.conf`, export `https_proxy` (and `no_proxy` if you need it), and run the script with `sudo --preserve-env=https_proxy,no_proxy ./rhel-install.sh`: `sudo` drops those variables otherwise, and the script's reachability check fails. The script downloads from the internet; for an air-gapped install, [open a ticket](https://witfoo.zendesk.com/hc/en-us/requests/new).
+- **Outbound HTTPS** from the appliance to `download.docker.com` (Docker CE), `witfoo-dev.github.io` (the WitFoo Agent) and Red Hat's content delivery network, your Satellite, or your cloud provider's RHEL repositories. If you use a proxy, set `proxy=` in `/etc/dnf/dnf.conf`, export `https_proxy` (and `no_proxy` if you need it; lowercase names, as `sudo` keeps only those), and run the script with `sudo --preserve-env=https_proxy,no_proxy ./rhel-install.sh`: `sudo` drops those variables otherwise, and the script's reachability check fails. The script downloads from the internet; for an air-gapped install, [open a ticket](https://witfoo.zendesk.com/hc/en-us/requests/new).
 
 The script creates no user and sets no WitFoo password: you log in with the admin account you created when you installed RHEL. Any account that can use `sudo` can run `wfa`.
 
@@ -121,7 +121,7 @@ Every run is logged to `/var/log/witfoo-install.log`. The script is safe to run 
 | --- | --- |
 | `--check-only` | Run the checks and report. Change nothing. |
 | `--role ROLE` | Check CPU and memory against the role and open the ports it serves in firewalld. `ROLE` is `aio-conductor`, `aio`, `processing`, `data`, `conductor` or `console`. |
-| `--no-firewall` | Leave firewalld alone. The summary lists the ports each role serves. |
+| `--no-firewall` | The installer leaves firewalld alone; the WitFoo Agent still opens its ports when it starts (see [Firewall](#firewall)). The summary lists the ports each role serves. |
 | `--no-update` | Skip the full system update. |
 | `--allow-unsupported-os` | Install on a system WitFoo does not support: a RHEL version other than 9 or 10, or a rebuild such as Rocky Linux, AlmaLinux or Oracle Linux. |
 | `-y`, `--yes` | Answer yes to every question, for unattended installs. |
@@ -154,6 +154,16 @@ Each time the WitFoo Agent starts, it also opens ports in firewalld's default zo
 | `conductor`, `aio-conductor` | 2055/udp (NetFlow and IPFIX), whether or not the listener is turned on in the Conductor UI |
 | `aio`, `aio-conductor`, `processing` | 8090/tcp |
 | `data` | 443/tcp, 7001/tcp |
+
+Docker also publishes some ports on every network interface that neither the installer nor the WitFoo Agent opens in firewalld. No other system needs them:
+
+| Role | Published by Docker, not opened in firewalld |
+| --- | --- |
+| `aio`, `aio-conductor` | 9042/tcp (Cassandra, used only by the appliance's own services), 8081/tcp (the web UI and API over plain HTTP, beside 443/tcp; published when the web UI uses HTTPS, the default) |
+| `processing` | 8081/tcp (as above) |
+| `conductor` | 3000/tcp (Grafana), only when local metrics is turned on |
+
+Block these ports in your network firewall or security group. When MCP exposure is turned on, `aio`, `aio-conductor` and `processing` also publish 8444/tcp on every IPv4 address: allow it only from the MCP clients that use it.
 
 To limit which systems can reach these ports, use a network firewall or your cloud provider's security group. Do not rely on removing ports or adding source rules in firewalld: the WitFoo Agent adds its ports back when it starts, and firewalld's zone rules may not apply to ports that Docker publishes for containers.
 

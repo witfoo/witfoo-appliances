@@ -635,8 +635,14 @@ if [ "$FIREWALL" = 0 ] && [ -n "$ROLE" ]; then
   echo "  firewalld:    not changed (--no-firewall). The ${ROLE} role serves $(role_ports "$ROLE" | tr '\n' ' ')"
   extra="$(wfa_extra_ports "$ROLE" | tr '\n' ' ')"
   if [ -n "$extra" ]; then
-    echo "                When the WitFoo Agent starts it also opens ${extra}in firewalld's default zone, if firewalld is running."
+    echo "                When the WitFoo Agent starts, it opens these ports and also ${extra}in firewalld's default zone, if firewalld is running."
+  else
+    echo "                When the WitFoo Agent starts, it opens these ports in firewalld's default zone, if firewalld is running."
   fi
+  case "$ROLE" in
+    aio | aio-conductor) echo "                9042/tcp and 8081/tcp are published too; block them in a network firewall." ;;
+    processing) echo "                8081/tcp is published too; block it in a network firewall." ;;
+  esac
   echo "                To limit which systems can reach these ports, use a network or cloud firewall"
   echo "                (RHEL_INSTALL.md, \"Firewall\")."
 elif [ "$FIREWALLD_ACTIVE" = 1 ]; then
